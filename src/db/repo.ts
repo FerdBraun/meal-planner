@@ -8,6 +8,7 @@ import type {
 } from '../core/types';
 import { baseUnit, clean, compatible, toBase } from '../core/units';
 import { defaultGoals, fitPortions, nutritionMap } from '../core/nutrition';
+import { costMap, type OwnPrice, type PricesFile } from '../core/prices';
 import { db, TABLES } from './db';
 import {
   CATALOG, DESSERT_RECIPES, guessCategory, ingredientId, OWN_RECIPES, SEED_PANTRY, seedCategories, seedIngredients,
@@ -46,6 +47,8 @@ function defaultSettings(): Settings {
     sharedSlots: { breakfast: true, lunch: false, dinner: false, snack: false, dessert: false },
     maxTimeMin: null,
     ppMode: true,
+    priceStore: 'vkusvill',
+    budgetPerDay: null,
     equipment: [],
     lastBackupAt: null,
     seedVersion: 0,
@@ -281,10 +284,14 @@ async function genContext(days: number, startDate: string): Promise<GenContext> 
     db.recipes.toArray(), db.users.toArray(), db.settings.get('main'), db.history.toArray(), db.ingredients.toArray(),
   ]);
   const liveRecipes = live(recipes);
+  const ingMap = new Map(ingredients.map((i) => [i.id, i]));
+  const prices = (await db.meta.get('prices'))?.data;
+  const s = settings ?? defaultSettings();
   return {
     startDate, days,
     recipes: liveRecipes,
-    nutrition: nutritionMap(liveRecipes, new Map(ingredients.map((i) => [i.id, i]))),
+    nutrition: nutritionMap(liveRecipes, ingMap),
+    costs: s.budgetPerDay ? costMap(liveRecipes, ingMap, prices, s.priceStore ?? 'vkusvill') : undefined,
     users: live(users).sort((a, b) => a.order - b.order),
     settings: settings ?? defaultSettings(),
     history: live(history),
@@ -293,6 +300,8 @@ async function genContext(days: number, startDate: string): Promise<GenContext> 
 
 /** Новое меню на период (или пересоставить текущее, сохранив закреплённые блюда). */
 export async function generatePlan(days: number, startDate: string, keepFrom?: Plan | null): Promise<Plan> {
+  // Цены проверяем только при составлении меню; если сети нет — считаем по прошлым.
+  await refreshPrices(4000).catch(() => null);
   const ctx = await genContext(days, startDate);
   const meals = fitPortions(generateMeals(ctx, keepFrom?.meals ?? []), days, ctx.nutrition!, ctx.users);
   const t = now();
@@ -302,6 +311,42 @@ export async function generatePlan(days: number, startDate: string, keepFrom?: P
   await db.plans.put(plan);
   await updateSettings({ currentPlanId: plan.id, defaultDays: days });
   return plan;
+}
+
+// ---------- Цены ----------
+
+export function usePrices() {
+  return useLiveQuery(async () => (await db.meta.get('prices')) ?? null);
+}
+
+/**
+ * Загружает свежий prices.json (его раз в неделю собирает робот GitHub).
+ * Возвращает дату цен или null, если файл недоступен.
+ */
+export async function refreshPrices(timeoutMs = 10_000): Promise<string | null> {
+  const res = await fetch(`${import.meta.env.BASE_URL}prices.json`, { cache: 'no-cache', signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) return null;
+  const data = (await res.json()) as PricesFile;
+  if (!data?.items || !data.updatedAt) return null;
+  const prev = await db.meta.get('prices');
+  if (!prev || prev.data.updatedAt !== data.updatedAt) await db.meta.put({ id: 'prices', data, fetchedAt: now() });
+  return data.updatedAt;
+}
+
+/** Запомнить выбранный товар магазина для продукта (null — снова подбирать автоматически). */
+export async function setOffer(ingredientId: string, store: string, offerId: string | null) {
+  const ing = await db.ingredients.get(ingredientId);
+  if (!ing) return;
+  const offers = { ...(ing.offers ?? {}) };
+  if (offerId) offers[store] = offerId;
+  else delete offers[store];
+  await saveIngredient({ ...ing, offers });
+}
+
+export async function setOwnPrice(ingredientId: string, ownPrice: OwnPrice | undefined) {
+  const ing = await db.ingredients.get(ingredientId);
+  if (!ing) return;
+  await saveIngredient({ ...ing, ownPrice });
 }
 
 export async function savePlan(plan: Plan) {

@@ -8,11 +8,12 @@ import { deleteRecipe, duplicateRecipe, saveRecipe, useRecipe } from '../db/repo
 import { useAppData } from '../hooks';
 import { plural } from './MenuPage';
 import { formatKcal, isPP } from '../core/nutrition';
+import { formatRub, recipeCost } from '../core/prices';
 
 export default function RecipePage() {
   const { id } = useParams();
   const recipe = useRecipe(id);
-  const { ingredients, plan, users, nutrition } = useAppData();
+  const { ingredients, plan, users, nutrition, prices, priceStore } = useAppData();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -37,6 +38,7 @@ export default function RecipePage() {
   const rows = recipeTable(recipe, effective, ingredients.map);
   const nut = nutrition.get(recipe.id);
   const per = nut?.perServing;
+  const cost = prices ? recipeCost(recipe, ingredients.map, prices, priceStore) : null;
   const toggleFav = () => saveRecipe({ ...recipe, favorite: !recipe.favorite });
 
   return (
@@ -84,6 +86,11 @@ export default function RecipePage() {
             <div><b>{Math.round(per.fat)} г</b><span>жиры</span></div>
             <div><b>{Math.round(per.carbs)} г</b><span>углеводы</span></div>
           </div>
+          {cost && cost.perServing > 0 && (
+            <p className="small" style={{ margin: '8px 0 0' }}>
+              ≈ {formatRub(cost.perServing)} за порцию <span className="muted">({prices?.stores[priceStore]?.name}{cost.missing ? `, без цены: ${cost.missing}` : ''})</span>
+            </p>
+          )}
           {nut.missing.length > 0 && (
             <p className="small muted" style={{ margin: '8px 0 0' }}>Без учёта: {nut.missing.join(', ')} — нет данных о калорийности. Их можно добавить в Настройки → Продукты.</p>
           )}

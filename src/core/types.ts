@@ -1,3 +1,5 @@
+import type { OwnPrice } from './prices';
+
 // Все сущности приложения. У каждой записи UUID, updatedAt и мягкое удаление —
 // это задел под будущую синхронизацию между устройствами.
 
@@ -53,6 +55,10 @@ export interface Ingredient extends Syncable {
   alternatives?: string[];
   /** КБЖУ на 100 г, если продукта нет во встроенной таблице или её значения не подходят. */
   nutrition?: NutritionInfo;
+  /** Своя цена — важнее магазинной. */
+  ownPrice?: OwnPrice;
+  /** Выбранный товар в каждом магазине: магазин → id товара. */
+  offers?: Record<string, string>;
 }
 
 export interface NutritionInfo {
@@ -226,6 +232,10 @@ export interface Settings extends Syncable {
   equipment: string[];
   /** ПП-режим: генератор предпочитает блюда с высоким белком и умеренным жиром. */
   ppMode?: boolean;
+  /** По ценам какого магазина считать: 'vkusvill' | 'lavka'. Свои цены продуктов важнее. */
+  priceStore?: string;
+  /** Бюджет на день на всех, ₽. null — без ограничения. */
+  budgetPerDay?: number | null;
   lastBackupAt: number | null;
   /** Версия стартовых данных — чтобы добавлять новые рецепты, не трогая старые. */
   seedVersion: number;

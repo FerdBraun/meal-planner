@@ -10,9 +10,12 @@ import {
   dismissStale, keepStaleAsManual, markAlwaysHome, patchLine, removeManual, resetChecks, toggleBought, upsertManual,
 } from '../db/repo';
 import { useAppData, useShoppingLists } from '../hooks';
+import { costOf, formatRub, priceFor, type PricesFile } from '../core/prices';
+import type { Ingredient } from '../core/types';
+import { PricePicker } from '../components/PricePicker';
 
 export default function ShoppingPage() {
-  const { ready, plan, categories, ingredients } = useAppData();
+  const { ready, plan, categories, ingredients, prices, priceStore } = useAppData();
   const data = useShoppingLists(plan);
   const toast = useToast();
   const [owner, setOwner] = useState<string>(() => {
@@ -65,13 +68,22 @@ export default function ShoppingPage() {
   };
 
   const done = list.total - list.remaining;
+  const lineCost = (l: DisplayLine): number | null => {
+    if (l.kind !== 'calc' || !l.ingredientId) return null;
+    const ing = ingredients.map.get(l.ingredientId);
+    return costOf(l.qty, l.unit, l.ingredientId, ing, priceFor(ing, l.ingredientId, prices, priceStore));
+  };
+  const remainingCost = list.groups.flatMap((g) => g.lines).filter((l) => !l.checked).reduce((a, l) => a + (lineCost(l) ?? 0), 0);
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Покупки</h1>
-          <div className="sub">{list.remaining ? `Осталось ${list.remaining} из ${list.total}` : list.total ? 'Всё куплено' : 'Список пуст'}</div>
+          <div className="sub">
+            {list.remaining ? `Осталось ${list.remaining} из ${list.total}` : list.total ? 'Всё куплено' : 'Список пуст'}
+            {remainingCost > 0 ? ` · ≈ ${formatRub(remainingCost)}` : ''}
+          </div>
         </div>
       </div>
 
@@ -116,7 +128,7 @@ export default function ShoppingPage() {
           <section key={g.category.id}>
             <h3 style={{ margin: '16px 4px 6px' }}>{g.category.name}</h3>
             <div className="card flat">
-              {lines.map((l) => <Line key={l.key} l={l} onToggle={() => toggle(l)} onEdit={() => setEditing(l)} />)}
+              {lines.map((l) => <Line key={l.key} l={l} cost={lineCost(l)} onToggle={() => toggle(l)} onEdit={() => setEditing(l)} />)}
             </div>
           </section>
         );
@@ -151,6 +163,7 @@ export default function ShoppingPage() {
 
       {editing && (
         <LineSheet line={editing} planId={plan.id} categories={categories} owner={current}
+          prices={prices} store={priceStore} ing={editing.ingredientId ? ingredients.map.get(editing.ingredientId) : undefined}
           manual={data.state?.manual.find((m) => m.id === editing.manualId)}
           onClose={() => setEditing(null)} />
       )}
@@ -163,7 +176,7 @@ export default function ShoppingPage() {
   );
 }
 
-function Line({ l, onToggle, onEdit }: { l: DisplayLine; onToggle: () => void; onEdit: () => void }) {
+function Line({ l, cost, onToggle, onEdit }: { l: DisplayLine; cost?: number | null; onToggle: () => void; onEdit: () => void }) {
   const q = formatQty(l.qty, l.unit);
   return (
     <div className={`list-item ${l.checked ? 'done' : ''}`}>
@@ -181,13 +194,17 @@ function Line({ l, onToggle, onEdit }: { l: DisplayLine; onToggle: () => void; o
           </div>
         )}
       </div>
-      <div className="qty" role="button" onClick={onEdit}>{q}</div>
+      <div className="qty" role="button" onClick={onEdit}>
+        {q}
+        {cost ? <div className="small muted" style={{ fontWeight: 400 }}>≈ {formatRub(cost)}</div> : null}
+      </div>
     </div>
   );
 }
 
-function LineSheet({ line, planId, categories, owner, manual, onClose }: {
+function LineSheet({ line, planId, categories, owner, manual, prices, store, ing, onClose }: {
   line: DisplayLine; planId: string; categories: Category[]; owner: string;
+  prices: PricesFile | null; store: string; ing?: Ingredient;
   manual?: { id: string; owner: string; name: string; qty: number | null; unit: Unit; categoryId: string; checked: boolean; note?: string };
   onClose: () => void;
 }) {
@@ -252,6 +269,9 @@ function LineSheet({ line, planId, categories, owner, manual, onClose }: {
             </div>
           </div>
         ) : null}
+        {line.kind === 'calc' && line.ingredientId && (
+          <PricePicker ingredientId={line.ingredientId} ing={ing} prices={prices} store={store} />
+        )}
         <label className="field"><span>Категория</span>
           <select value={cat} onChange={(e) => setCat(e.target.value)}>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}

@@ -1,6 +1,7 @@
 import type { HistoryEntry, Meal, Recipe, Settings, Slot, User } from './types';
 import { SLOTS } from './types';
 import { DESSERT_KCAL, ppScore, slotTarget, type RecipeNutrition } from './nutrition';
+import { budgetTarget } from './prices';
 
 export type Rng = () => number;
 
@@ -35,11 +36,13 @@ export interface GenContext {
   days: number;
   recipes: Recipe[];
   users: User[];
-  settings: Pick<Settings, 'batchDays' | 'repeatWindowDays' | 'enabledSlots' | 'sharedSlots' | 'maxTimeMin' | 'equipment'> & { ppMode?: boolean };
+  settings: Pick<Settings, 'batchDays' | 'repeatWindowDays' | 'enabledSlots' | 'sharedSlots' | 'maxTimeMin' | 'equipment'> & { ppMode?: boolean; budgetPerDay?: number | null };
   history: Pick<HistoryEntry, 'recipeId' | 'date'>[];
   rng?: Rng;
   /** КБЖУ рецептов на порцию — для ПП-режима и подбора под цель по калориям. */
   nutrition?: Map<string, RecipeNutrition>;
+  /** Стоимость порции рецепта, ₽ — для бюджета. */
+  costs?: Map<string, { perServing: number; missing: number }>;
 }
 
 /** Рецепт подходит этим людям: нет исключённых продуктов, хватает времени и техники. */
@@ -121,6 +124,16 @@ export function scoreRecipe(
         score -= 3 * Math.abs(Math.log(n.kcal / target));
       }
     }
+  }
+  // Бюджет: дороже «положенного» на порцию — штраф, дешевле — небольшой плюс.
+  const budget = ctx.settings.budgetPerDay;
+  const cost = ctx.costs?.get(r.id)?.perServing;
+  if (budget && cost && cost > 0) {
+    const people = ctx.users.filter((u) => !u.deletedAt).length;
+    const target = budgetTarget(slot, budget, ctx.settings.enabledSlots, people);
+    const ratio = Math.log(cost / target);
+    score -= 2.5 * Math.max(0, ratio);
+    score += 0.4 * Math.min(1, Math.max(0, -ratio));
   }
   return score;
 }

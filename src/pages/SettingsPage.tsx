@@ -6,7 +6,7 @@ import { UNIT_OPTIONS } from '../core/units';
 import { IngredientInput, numStr, parseNum, Sheet, Stepper, UnitSelect, useToast } from '../components/ui';
 import {
   clearHistory, deleteCategory, deleteIngredient, exportAll, findOrCreateIngredient, importAll, requestPersistence,
-  saveCategory, saveIngredient, saveUser, updateSettings, useHistory,
+  refreshPrices, saveCategory, saveIngredient, saveUser, updateSettings, useHistory, usePrices,
 } from '../db/repo';
 import { useAppData } from '../hooks';
 
@@ -85,6 +85,39 @@ function UserCard({ user, ingredients, recipes }: { user: User; ingredients: Ing
           <PersonalItems user={user} names={names} nameOf={nameOf} onChange={(personalItems) => save({ personalItems })} />
         </>
       )}
+    </div>
+  );
+}
+
+function PricesSettings({ settings, set }: { settings: Settings; set: (p: Partial<Settings>) => void }) {
+  const row = usePrices();
+  const toast = useToast();
+  const store = settings.priceStore ?? 'vkusvill';
+  const stores = row?.data.stores ?? { vkusvill: { name: 'ВкусВилл', region: '' }, lavka: { name: 'Яндекс Лавка', region: '' } };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small muted">Цены и бюджет</span>
+      <div className="seg">
+        {Object.entries(stores).map(([key, info]) => (
+          <button key={key} className={store === key ? 'on' : ''} onClick={() => set({ priceStore: key })}>{info.name}</button>
+        ))}
+      </div>
+      <label className="field" style={{ margin: 0 }}>
+        <span>Бюджет на день на всех, ₽ (пусто — без ограничения)</span>
+        <input inputMode="numeric" value={numStr(settings.budgetPerDay ?? null)} onChange={(e) => set({ budgetPerDay: parseNum(e.target.value) })} />
+      </label>
+      <div className="row between small">
+        <span className="muted">
+          {row ? `Цены от ${new Date(row.data.updatedAt).toLocaleDateString('ru-RU')}${stores[store]?.region ? `, ${stores[store].region}` : ''}` : 'Цены ещё не загружены'}
+        </span>
+        <button className="btn-small" onClick={async () => {
+          try { toast((await refreshPrices()) ? 'Цены обновлены' : 'Файл цен недоступен'); } catch { toast('Нет связи'); }
+        }}>Загрузить</button>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Цены собираются раз в неделю из поиска магазина и подтягиваются, когда составляется меню. Свою цену продукта
+        (например, из Чижика) можно задать в списке покупок — нажмите на продукт.
+      </p>
     </div>
   );
 }
@@ -196,6 +229,7 @@ function GeneratorCard({ settings }: { settings: Settings }) {
         </div>
         <p className="small muted" style={{ marginTop: 4 }}>Если рецептов не хватает, генератор всё же повторит — но самые давние.</p>
       </div>
+      <PricesSettings settings={settings} set={set} />
       <label className="row">
         <input type="checkbox" checked={!!settings.ppMode} onChange={(e) => set({ ppMode: e.target.checked })} />
         <span>ПП-режим: чаще предлагать блюда с высоким белком и умеренным жиром</span>

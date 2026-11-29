@@ -11,11 +11,12 @@ import { useAppData, useShoppingLists } from '../hooks';
 import { recipeTable } from '../core/calc';
 import { dayTotals, formatKcal, formatMacros, type Macros, type RecipeNutrition } from '../core/nutrition';
 import { formatQty } from '../core/units';
+import { formatRub, needsCost } from '../core/prices';
 
 const DAY_OPTIONS = [1, 3, 5, 7];
 
 export default function MenuPage() {
-  const { ready, settings, users, recipes, recipeMap, nutrition, ingredients, plan } = useAppData();
+  const { ready, settings, users, recipes, recipeMap, nutrition, ingredients, plan, prices, priceStore } = useAppData();
   const lists = useShoppingLists(plan);
   const toast = useToast();
   const [editing, setEditing] = useState<{ mealId: string; day: number } | null>(null);
@@ -54,6 +55,9 @@ export default function MenuPage() {
   const all = lists?.lists[ALL];
   const totals = plan ? dayTotals(plan, nutrition, users) : [];
   const hasGoals = users.some((u) => u.goals?.kcal);
+  const cost = plan && lists && ingredients ? needsCost(lists.needs[ALL] ?? [], ingredients.map, prices, priceStore) : null;
+  const perDay = cost && plan ? cost.total / plan.days : 0;
+  const budget = settings.budgetPerDay ?? null;
   const editMeal = editing && plan ? plan.meals.find((m) => m.id === editing.mealId) : undefined;
 
   return (
@@ -141,6 +145,27 @@ export default function MenuPage() {
           </div>
           <Icon name="cart" />
         </Link>
+      )}
+
+      {plan && cost && cost.total > 0 && (
+        <div className="card">
+          <div className="row between">
+            <div style={{ fontWeight: 600 }}>Стоимость меню ≈ {formatRub(cost.total)}</div>
+            <span className="small muted">{formatRub(perDay)} в день</span>
+          </div>
+          {budget ? (
+            <>
+              <div className={`goal-bar ${perDay > budget * 1.03 ? 'over' : ''}`}><i style={{ width: `${Math.min(100, (perDay / budget) * 100)}%` }} /></div>
+              <div className="small muted" style={{ marginTop: 4 }}>
+                Бюджет {formatRub(budget)} в день{perDay > budget * 1.03 ? ` — превышен на ${formatRub(perDay - budget)}` : ''}
+              </div>
+            </>
+          ) : null}
+          <div className="small muted" style={{ marginTop: 4 }}>
+            По ценам: {prices?.stores[priceStore]?.name ?? 'нет данных'}{prices ? ` от ${new Date(prices.updatedAt).toLocaleDateString('ru-RU')}` : ''}
+            {cost.missing.length ? ` · без цены: ${cost.missing.length}` : ''}. Всё, что уже есть дома, тоже посчитано.
+          </div>
+        </div>
       )}
 
       {!plan && (

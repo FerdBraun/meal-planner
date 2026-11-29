@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { PricesFile } from '../core/prices';
 import type {
   Category, HistoryEntry, Ingredient, PantryItem, Plan, Recipe, Settings, ShoppingState, User,
 } from '../core/types';
@@ -13,6 +14,8 @@ export class MealDB extends Dexie {
   shopping!: Table<ShoppingState, string>;
   pantry!: Table<PantryItem, string>;
   settings!: Table<Settings, string>;
+  /** Служебное: последний загруженный файл цен. В резервную копию не входит. */
+  meta!: Table<{ id: string; data: PricesFile; fetchedAt: number }, string>;
 
   constructor() {
     super('meal-planner');
@@ -27,6 +30,7 @@ export class MealDB extends Dexie {
       pantry: 'id, ingredientId',
       settings: 'id',
     });
+    this.version(2).stores({ meta: 'id' });
   }
 }
 

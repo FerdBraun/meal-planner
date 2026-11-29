@@ -1,0 +1,42 @@
+name: Update prices
+
+# Раз в неделю (и по кнопке Run workflow) собирает цены из публичного поиска
+# ВкусВилла и Яндекс Лавки, кладёт public/prices.json в репозиторий и
+# перевыкладывает сайт. Приложение читает этот файл, когда составляет меню.
+on:
+  schedule:
+    - cron: '0 2 * * 1' # понедельник, 05:00 по Москве
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: prices
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vite-node scripts/prices/fetch-prices.ts
+      - name: Commit prices
+        run: |
+          git config user.name "prices-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/prices.json
+          if git diff --cached --quiet; then echo "Цены не изменились"; exit 0; fi
+          git commit -m "Update prices"
+          git push
+          # Пуш от робота сам деплой не запускает — запускаем явно.
+          gh workflow run deploy.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

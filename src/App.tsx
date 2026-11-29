@@ -1,4 +1,7 @@
-import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import type React from 'react';
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { applyUpdate, useUpdateAvailable } from './pwa';
 import { Icon } from './components/ui';
 import MenuPage from './pages/MenuPage';
 import PantryPage from './pages/PantryPage';
@@ -20,6 +23,7 @@ export default function App() {
   return (
     <HashRouter>
       <main className="app">
+        <Guarded>
         <Routes>
           <Route path="/" element={<MenuPage />} />
           <Route path="/recipes" element={<RecipesPage />} />
@@ -31,7 +35,9 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Guarded>
       </main>
+      <UpdateBanner />
       <nav className="nav no-print">
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end}>
@@ -41,5 +47,22 @@ export default function App() {
         ))}
       </nav>
     </HashRouter>
+  );
+}
+
+/** Ошибка на одном экране не роняет приложение; переход на другую вкладку сбрасывает её. */
+function Guarded({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+}
+
+function UpdateBanner() {
+  const available = useUpdateAvailable();
+  if (!available) return null;
+  return (
+    <div className="update-banner no-print" role="status">
+      <span>Есть новая версия приложения</span>
+      <button className="btn-primary btn-small" onClick={applyUpdate}>Обновить</button>
+    </div>
   );
 }

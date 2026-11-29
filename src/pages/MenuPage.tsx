@@ -6,6 +6,7 @@ import { formatDate, Icon, Sheet, Stepper, useToast } from '../components/ui';
 import {
   addMeal, commitPlanToHistory, generatePlan, removeMeal, replacePlanMeal, savePlan, splitMealDay, today, updateMeal,
 } from '../db/repo';
+import { isConnectionLost, reloadOnce } from '../db/recovery';
 import { useAppData, useShoppingLists } from '../hooks';
 
 const DAY_OPTIONS = [1, 3, 5, 7];
@@ -28,6 +29,9 @@ export default function MenuPage() {
     try {
       await fn();
       if (msg) toast(msg);
+    } catch (e) {
+      if (isConnectionLost(e) && reloadOnce()) return;
+      toast(`Не получилось: ${(e as Error)?.message ?? e}`);
     } finally {
       setBusy(false);
     }

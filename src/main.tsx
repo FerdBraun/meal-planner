@@ -1,12 +1,13 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
+import './pwa';
 import App from './App';
 import { ToastProvider } from './components/ui';
+import { installRecovery } from './db/recovery';
 import { ensureSeed, requestPersistence } from './db/repo';
 import './styles.css';
 
-registerSW({ immediate: true });
+installRecovery();
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 

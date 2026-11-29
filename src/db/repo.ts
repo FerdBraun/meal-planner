@@ -6,7 +6,7 @@ import type {
   Category, HistoryEntry, Ingredient, LineOverride, ManualItem, Meal, PantryItem, Plan, Recipe,
   Settings, ShoppingState, Unit, User,
 } from '../core/types';
-import { baseUnit } from '../core/units';
+import { baseUnit, clean, compatible, toBase } from '../core/units';
 import { db, TABLES } from './db';
 import {
   CATALOG, guessCategory, ingredientId, OWN_RECIPES, SEED_PANTRY, seedCategories, seedIngredients,
@@ -103,7 +103,8 @@ let seeding: Promise<void> | null = null;
 
 /** Заполняет пустую базу и добавляет новые стартовые рецепты, не трогая изменённые пользователем. */
 export function ensureSeed(): Promise<void> {
-  seeding ??= db.transaction('rw', db.tables, async () => {
+  if (seeding) return seeding;
+  seeding = db.transaction('rw', db.tables, async () => {
     const t = now();
     let settings = await db.settings.get('main');
     if (!settings) {
@@ -130,6 +131,9 @@ export function ensureSeed(): Promise<void> {
       settings = { ...settings, seedVersion: SEED_VERSION, updatedAt: t };
     }
     await db.settings.put(settings);
+  }).finally(() => {
+    // Защищаемся только от одновременных вызовов: повторный запуск после завершения безопасен.
+    seeding = null;
   });
   return seeding;
 }
@@ -356,6 +360,83 @@ export async function patchLine(planId: string, key: string, patch: LineOverride
     s.dismissedStale = s.dismissedStale.filter((k) => k !== key);
     await db.shopping.put({ ...s, updatedAt: now() });
   });
+}
+
+/**
+ * Отметить строку купленной (или снять отметку). Если продукт есть в запасах со статусом
+ * «Мало» или «Купить», он сам становится «Есть», а известный остаток увеличивается
+ * на купленное. Снятие галочки возвращает запас как было.
+ */
+export async function toggleBought(
+  planId: string,
+  line: { key: string; ingredientId?: string; name: string; qty: number | null; calcQty: number | null; unit: Unit },
+  checked: boolean,
+) {
+  await db.transaction('rw', db.shopping, db.pantry, db.ingredients, async () => {
+    const s = await getState(planId);
+    const prev = s.overrides[line.key] ?? {};
+    const next: LineOverride = { ...prev, checked, lastQty: line.calcQty, lastName: line.name, lastUnit: line.unit };
+    const p = line.ingredientId
+      ? live(await db.pantry.where('ingredientId').equals(line.ingredientId).toArray())[0]
+      : undefined;
+    if (p && p.status !== 'untracked') {
+      const t = now();
+      if (checked) {
+        let amount = p.amount;
+        let added: number | undefined;
+        if (p.amount != null && p.unit && line.qty != null && compatible(p.unit, line.unit)) {
+          // Остаток храним в единице запаса; купленное переводим в неё же.
+          const boughtBase = toBase(line.qty, line.unit).qty ?? 0;
+          const factor = (toBase(1, p.unit).qty ?? 1);
+          added = clean(boughtBase / factor);
+          amount = clean(p.amount + added);
+        }
+        if (p.status === 'low' || p.status === 'buy' || added) {
+          next.pantryPrev = p.status;
+          next.pantryAdded = added;
+          await db.pantry.put({ ...p, status: 'have', amount, updatedAt: t });
+        }
+      } else if (prev.pantryPrev && !prev.pantryCreated) {
+        const amount = p.amount != null && prev.pantryAdded ? clean(Math.max(0, p.amount - prev.pantryAdded)) : p.amount;
+        await db.pantry.put({ ...p, status: prev.pantryPrev, amount, updatedAt: t });
+        next.pantryPrev = undefined;
+        next.pantryAdded = undefined;
+      }
+    }
+    // Долгоиграющее (специи, чай/кофе, «по вкусу») после покупки само попадает в запасы.
+    // Мясо, овощи, молочное и крупы под меню — нет, иначе в следующий раз они
+    // посчитались бы «дома есть», хотя их уже съели.
+    if (!p && line.ingredientId) {
+      if (checked) {
+        const ing = await db.ingredients.get(line.ingredientId);
+        if (ing && isStaple(ing.categoryId, line.qty)) {
+          const id = newId();
+          await db.pantry.put({ id, ingredientId: line.ingredientId, status: 'have', updatedAt: now() });
+          next.pantryPrev = 'untracked';
+          next.pantryCreated = id;
+        }
+      }
+    } else if (!checked && prev.pantryCreated) {
+      await db.pantry.delete(prev.pantryCreated);
+      next.pantryPrev = undefined;
+      next.pantryCreated = undefined;
+    }
+    s.overrides = { ...s.overrides, [line.key]: next };
+    s.dismissedStale = s.dismissedStale.filter((k) => k !== line.key);
+    await db.shopping.put({ ...s, updatedAt: now() });
+  });
+}
+
+/** Продукты, которые покупают впрок: после покупки их можно считать «дома есть». */
+export function isStaple(categoryId: string, qty: number | null): boolean {
+  return categoryId === 'cat-spices' || categoryId === 'cat-drinks' || qty == null;
+}
+
+/** «Это всегда есть дома»: продукт уходит из списков покупок в «Дома есть». */
+export async function markAlwaysHome(ingredientId: string) {
+  const existing = live(await db.pantry.where('ingredientId').equals(ingredientId).toArray())[0];
+  if (existing) await db.pantry.put({ ...existing, status: 'have', updatedAt: now() });
+  else await db.pantry.put({ id: newId(), ingredientId, status: 'have', updatedAt: now() });
 }
 
 export async function dismissStale(planId: string, key: string) {

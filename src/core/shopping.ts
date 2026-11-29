@@ -110,6 +110,12 @@ export function buildList(args: {
       return;
     }
 
+    // Строку отметили купленной — и из-за этого запас стал «Есть». Не прячем её,
+    // пока человек в магазине: она остаётся на своём месте с галочкой.
+    if (ov.checked && ov.pantryPrev) {
+      bucket = ov.pantryPrev === 'low' ? 'check' : 'list';
+      pantryNote = 'теперь дома есть';
+    }
     const name = displayName(ing, ov.chosen);
     if (bucket === 'home') {
       atHome.push({ name, note: pantryNote });
@@ -146,12 +152,14 @@ export function buildList(args: {
     const neededIds = new Set(needs.map((n) => n.ingredientId));
     for (const p of pantry.values()) {
       if (neededIds.has(p.ingredientId)) continue;
-      if (p.status !== 'buy' && p.status !== 'low') continue;
+      const ov = overrides[overrideKey(owner, `${p.ingredientId}:pantry`)];
+      const boughtNow = ov?.checked && ov.pantryPrev;
+      if (p.status !== 'buy' && p.status !== 'low' && !boughtNow) continue;
       const ing = ingredients.get(p.ingredientId);
       if (!ing) continue;
       const unit = p.unit ?? ing.unit;
       let qty: number | null = null;
-      if (p.status === 'buy' && p.minAmount != null) {
+      if ((p.status === 'buy' || boughtNow) && p.minAmount != null && !boughtNow) {
         const have = p.amount != null ? toBase(p.amount, unit).qty ?? 0 : 0;
         const need = (toBase(p.minAmount, unit).qty ?? 0) - have;
         qty = need > 0 ? clean(need) : null;

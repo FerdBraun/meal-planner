@@ -7,7 +7,7 @@ import { formatQty } from '../core/units';
 import { copyText, IngredientInput, numStr, parseNum, Sheet, UnitSelect, useToast } from '../components/ui';
 import { guessCategory } from '../db/seed';
 import {
-  dismissStale, keepStaleAsManual, patchLine, removeManual, resetChecks, upsertManual,
+  dismissStale, keepStaleAsManual, markAlwaysHome, patchLine, removeManual, resetChecks, toggleBought, upsertManual,
 } from '../db/repo';
 import { useAppData, useShoppingLists } from '../hooks';
 
@@ -49,7 +49,7 @@ export default function ShoppingPage() {
       if (m) void upsertManual(plan.id, { ...m, checked: !m.checked });
       return;
     }
-    void patchLine(plan.id, l.key, { checked: !l.checked, lastQty: l.calcQty, lastName: l.name, lastUnit: l.unit });
+    void toggleBought(plan.id, l, !l.checked);
   };
 
   const copy = async (id: string, onlyRemaining = false) => {
@@ -270,6 +270,11 @@ function LineSheet({ line, planId, categories, owner, manual, onClose }: {
           <button className="btn-primary grow" onClick={save}>Сохранить</button>
           <button className="btn-danger" onClick={remove}>Удалить из списка</button>
         </div>
+        {line.kind === 'calc' && line.ingredientId && (
+          <button className="btn-block" onClick={async () => { await markAlwaysHome(line.ingredientId!); onClose(); }}>
+            Это всегда есть дома
+          </button>
+        )}
         <p className="small muted">Текст для копирования: {lineText({ ...line, qty: parseNum(qty), note })}</p>
       </div>
     </Sheet>

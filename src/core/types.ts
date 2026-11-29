@@ -162,6 +162,12 @@ export interface LineOverride {
   lastQty?: number | null;
   lastName?: string;
   lastUnit?: Unit;
+  /** Статус запаса до отметки «куплено» — чтобы вернуть его, если галочку снимут. */
+  pantryPrev?: PantryStatus;
+  /** Сколько прибавлено к остатку дома при отметке (в базовой единице запаса). */
+  pantryAdded?: number;
+  /** Запас создан автоматически при отметке — при снятии галочки удаляется. */
+  pantryCreated?: string;
 }
 
 export interface ManualItem {

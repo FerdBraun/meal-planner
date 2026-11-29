@@ -320,7 +320,7 @@ export function usePrices() {
 }
 
 /**
- * Загружает свежий prices.json (его раз в неделю собирает робот GitHub).
+ * Загружает свежий prices.json (его собирает scripts/prices/fetch-prices.ts).
  * Возвращает дату цен или null, если файл недоступен.
  */
 export async function refreshPrices(timeoutMs = 10_000): Promise<string | null> {

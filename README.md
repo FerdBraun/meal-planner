@@ -65,3 +65,17 @@ npm run build    # сборка в dist/
 2. Settings → Pages → Source: **GitHub Actions**.
 3. Workflow `.github/workflows/deploy.yml` прогонит тесты, соберёт и опубликует сайт по адресу
    `https://<user>.github.io/<repo>/`.
+
+## Цены
+
+Цены ВкусВилла и Яндекс Лавки лежат в `public/prices.json`. Приложение подтягивает этот файл, когда составляет меню.
+Своя цена продукта (например, из Чижика) задаётся в списке покупок и важнее магазинной.
+
+Обновить цены (нужен обычный, не серверный IP — с серверов GitHub магазины товары не отдают):
+
+```
+npx vite-node scripts/prices/fetch-prices.ts
+git add public/prices.json && git commit -m "Update prices" && git push
+```
+
+Сбор занимает 5–7 минут (1 запрос в секунду на магазин). Если магазин не ответил, прошлые цены сохраняются.

@@ -1,5 +1,6 @@
 import type { HistoryEntry, Meal, Recipe, Settings, Slot, User } from './types';
 import { SLOTS } from './types';
+import { DESSERT_KCAL, ppScore, slotTarget, type RecipeNutrition } from './nutrition';
 
 export type Rng = () => number;
 
@@ -34,9 +35,11 @@ export interface GenContext {
   days: number;
   recipes: Recipe[];
   users: User[];
-  settings: Pick<Settings, 'batchDays' | 'repeatWindowDays' | 'enabledSlots' | 'sharedSlots' | 'maxTimeMin' | 'equipment'>;
+  settings: Pick<Settings, 'batchDays' | 'repeatWindowDays' | 'enabledSlots' | 'sharedSlots' | 'maxTimeMin' | 'equipment'> & { ppMode?: boolean };
   history: Pick<HistoryEntry, 'recipeId' | 'date'>[];
   rng?: Rng;
+  /** КБЖУ рецептов на порцию — для ПП-режима и подбора под цель по калориям. */
+  nutrition?: Map<string, RecipeNutrition>;
 }
 
 /** Рецепт подходит этим людям: нет исключённых продуктов, хватает времени и техники. */
@@ -102,6 +105,23 @@ export function scoreRecipe(
     }
     if (r.side && other.side === r.side && (overlaps || adjacent)) score -= 1.2;
   }
+
+  const n = ctx.nutrition?.get(r.id)?.perServing;
+  if (n && n.kcal > 0) {
+    if (slot === 'dessert') {
+      if (n.kcal > DESSERT_KCAL + 40) score -= 5;
+    } else {
+      if (ctx.settings.ppMode) score += ppScore(n);
+      // Порция должна быть близка к нужной доле дневной цели, иначе её придётся
+      // сильно растягивать или урезать.
+      const goals = eaters.map((u) => u.goals?.kcal).filter((g): g is number => !!g);
+      if (goals.length) {
+        const goal = goals.reduce((a, b) => a + b, 0) / goals.length;
+        const target = slotTarget(slot, goal, ctx.settings.enabledSlots);
+        score -= 3 * Math.abs(Math.log(n.kcal / target));
+      }
+    }
+  }
   return score;
 }
 
@@ -150,26 +170,28 @@ export function generateMeals(ctx: GenContext, existing: Meal[] = []): Meal[] {
   const meals: Meal[] = [...pinned];
   const users = [...ctx.users].filter((u) => !u.deletedAt).sort((a, b) => a.order - b.order);
 
-  for (const days of chunks(ctx.days, ctx.settings.batchDays)) {
-    for (const slot of SLOTS) {
-      if (!ctx.settings.enabledSlots[slot]) continue;
+  for (const slot of SLOTS) {
+    if (!ctx.settings.enabledSlots[slot]) continue;
+    // Сладкое не готовят впрок — каждый день своё.
+    for (const days of chunks(ctx.days, slot === 'dessert' ? 1 : ctx.settings.batchDays)) {
       const eaters = users.filter((u) => (u.portions[slot] ?? 0) > 0);
       if (!eaters.length) continue;
       const groups = ctx.settings.sharedSlots[slot] ? [eaters] : eaters.map((u) => [u]);
       for (const group of groups) {
-        const taken = pinned.some(
-          (m) => m.slot === slot && m.days.some((d) => days.includes(d)) && group.some((u) => (m.portions[u.id] ?? 0) > 0),
+        // Дни, которые уже заняты закреплённым блюдом, пропускаем; остальные заполняем.
+        const free = days.filter(
+          (d) => !pinned.some((m) => m.slot === slot && m.days.includes(d) && group.some((u) => (m.portions[u.id] ?? 0) > 0)),
         );
-        if (taken) continue;
+        if (!free.length) continue;
         const portions: Record<string, number> = {};
-        for (const u of group) portions[u.id] = u.portions[slot];
+        for (const u of group) portions[u.id] = u.portions[slot] ?? 0;
         meals.push({
           id: newId(),
           slot,
-          days,
+          days: free,
           portions,
           pinned: false,
-          recipeId: pickRecipe(slot, group, days, meals, ctx, recipesById),
+          recipeId: pickRecipe(slot, group, free, meals, ctx, recipesById),
         });
       }
     }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { newId } from '../core/generator';
 import { EQUIPMENT, SLOT_LABEL, SLOTS, type Category, type Ingredient, type Recipe, type Settings, type User } from '../core/types';
+import { defaultGoals, nutritionRow } from '../core/nutrition';
 import { UNIT_OPTIONS } from '../core/units';
 import { IngredientInput, numStr, parseNum, Sheet, Stepper, UnitSelect, useToast } from '../components/ui';
 import {
@@ -54,6 +55,7 @@ function UserCard({ user, ingredients, recipes }: { user: User; ingredients: Ing
           </div>
         ))}
       </div>
+      <GoalsEditor user={user} onChange={(goals) => save({ goals })} />
       {open && (
         <>
           <IdChips title="Исключённые продукты и аллергены — рецепты с ними не предлагаются" ids={user.excluded} nameOf={nameOf} names={names}
@@ -83,6 +85,40 @@ function UserCard({ user, ingredients, recipes }: { user: User; ingredients: Ing
           <PersonalItems user={user} names={names} nameOf={nameOf} onChange={(personalItems) => save({ personalItems })} />
         </>
       )}
+    </div>
+  );
+}
+
+function GoalsEditor({ user, onChange }: { user: User; onChange: (g: User['goals']) => void }) {
+  const g = user.goals;
+  if (!g) {
+    return (
+      <div className="row between">
+        <span className="small muted">Цель по калориям не задана</span>
+        <button className="btn-small" onClick={() => onChange(defaultGoals())}>Задать цель</button>
+      </div>
+    );
+  }
+  const field = (key: keyof NonNullable<User['goals']>, label: string) => (
+    <label className="field" style={{ margin: 0 }}>
+      <span>{label}</span>
+      <input inputMode="numeric" value={g[key] || ''}
+        onChange={(e) => onChange({ ...g, [key]: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+    </label>
+  );
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small muted">Цель на день — генератор подгоняет порции под калории</span>
+      <div className="row" style={{ gap: 8 }}>
+        {field('kcal', 'Ккал')}
+        {field('protein', 'Белки, г')}
+        {field('fat', 'Жиры, г')}
+        {field('carbs', 'Углев., г')}
+      </div>
+      <div className="row wrap">
+        <button className="btn-small" onClick={() => onChange(defaultGoals(g.kcal || 1900))}>Рассчитать БЖУ из калорий</button>
+        <button className="btn-small btn-ghost" onClick={() => onChange(null)}>Не считать калории</button>
+      </div>
     </div>
   );
 }
@@ -160,6 +196,10 @@ function GeneratorCard({ settings }: { settings: Settings }) {
         </div>
         <p className="small muted" style={{ marginTop: 4 }}>Если рецептов не хватает, генератор всё же повторит — но самые давние.</p>
       </div>
+      <label className="row">
+        <input type="checkbox" checked={!!settings.ppMode} onChange={(e) => set({ ppMode: e.target.checked })} />
+        <span>ПП-режим: чаще предлагать блюда с высоким белком и умеренным жиром</span>
+      </label>
       <div>
         <span className="small muted">Какие приёмы пищи планировать и общие ли они</span>
         {SLOTS.map((s) => (
@@ -256,6 +296,7 @@ function ProductsSheet({ ingredients, categories, onClose }: { ingredients: Ingr
           <label className="field"><span>Уточнение в списке («без кожуры», «мякоти»)</span>
             <input value={edit.edibleNote ?? ''} onChange={(e) => setEdit({ ...edit, edibleNote: e.target.value || undefined })} />
           </label>
+          <NutritionEditor ing={edit} onChange={(nutrition) => setEdit({ ...edit, nutrition })} />
           <label className="field"><span>Замены через запятую — покупается что-то одно</span>
             <input value={(edit.alternatives ?? []).join(', ')}
               onChange={(e) => setEdit({ ...edit, alternatives: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
@@ -286,6 +327,40 @@ function ProductsSheet({ ingredients, categories, onClose }: { ingredients: Ingr
         </div>
       </div>
     </Sheet>
+  );
+}
+
+function NutritionEditor({ ing, onChange }: { ing: Ingredient; onChange: (n: Ingredient['nutrition']) => void }) {
+  const builtIn = nutritionRow(ing.id);
+  const n = ing.nutrition ?? (builtIn ? { kcal: builtIn.kcal, protein: builtIn.protein, fat: builtIn.fat, carbs: builtIn.carbs, pieceG: builtIn.pieceG } : undefined);
+  const set = (key: keyof NonNullable<Ingredient['nutrition']>, raw: string) => {
+    const v = raw.trim() === '' ? undefined : Number(raw.replace(',', '.'));
+    if (v !== undefined && !Number.isFinite(v)) return;
+    const base = n ?? { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+    onChange({ ...base, [key]: key === 'pieceG' ? v : v ?? 0 });
+  };
+  const f = (key: keyof NonNullable<Ingredient['nutrition']>, label: string) => (
+    <label className="field" style={{ margin: 0 }}>
+      <span>{label}</span>
+      <input inputMode="decimal" value={n?.[key] ?? ''} onChange={(e) => set(key, e.target.value)} />
+    </label>
+  );
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small muted">
+        КБЖУ на 100 г{!ing.nutrition && builtIn ? ' (из встроенной таблицы)' : ''}{!n ? ' — нет данных, блюда с этим продуктом посчитаются без него' : ''}
+      </span>
+      <div className="row" style={{ gap: 8 }}>
+        {f('kcal', 'Ккал')}
+        {f('protein', 'Б')}
+        {f('fat', 'Ж')}
+        {f('carbs', 'У')}
+      </div>
+      {f('pieceG', 'Вес 1 шт, г (если продукт идёт штуками)')}
+      {ing.nutrition && builtIn && (
+        <button className="btn-small btn-ghost" onClick={() => onChange(undefined)}>Вернуть значения из таблицы</button>
+      )}
+    </div>
   );
 }
 

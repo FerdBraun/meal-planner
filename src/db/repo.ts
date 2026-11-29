@@ -7,13 +7,14 @@ import type {
   Settings, ShoppingState, Unit, User,
 } from '../core/types';
 import { baseUnit, clean, compatible, toBase } from '../core/units';
+import { defaultGoals, fitPortions, nutritionMap } from '../core/nutrition';
 import { db, TABLES } from './db';
 import {
-  CATALOG, guessCategory, ingredientId, OWN_RECIPES, SEED_PANTRY, seedCategories, seedIngredients,
+  CATALOG, DESSERT_RECIPES, guessCategory, ingredientId, OWN_RECIPES, SEED_PANTRY, seedCategories, seedIngredients,
   type SeedRecipe,
 } from './seed';
 
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 
 /** Рецепты из интернета (собраны отдельно, лежат в seed-web*.json). */
 function webRecipes(): SeedRecipe[] {
@@ -41,9 +42,10 @@ function defaultSettings(): Settings {
     defaultDays: 3,
     batchDays: 3,
     repeatWindowDays: 14,
-    enabledSlots: { breakfast: true, lunch: true, dinner: true, snack: false },
-    sharedSlots: { breakfast: true, lunch: false, dinner: false, snack: false },
+    enabledSlots: { breakfast: true, lunch: true, dinner: true, snack: false, dessert: true },
+    sharedSlots: { breakfast: true, lunch: false, dinner: false, snack: false, dessert: false },
     maxTimeMin: null,
+    ppMode: true,
     equipment: [],
     lastBackupAt: null,
     seedVersion: 0,
@@ -53,15 +55,12 @@ function defaultSettings(): Settings {
 function defaultUsers(t: number): User[] {
   const base = {
     preferences: '', dislikes: [], excluded: [], allergens: '', favoriteRecipes: [],
-    portions: { breakfast: 1, lunch: 1, dinner: 1, snack: 0 }, updatedAt: t,
+    portions: { breakfast: 1, lunch: 1, dinner: 1, snack: 0, dessert: 1 }, updatedAt: t,
+    personalItems: [], goals: defaultGoals(),
   };
-  const sweets = [
-    { ingredientId: ingredientId('Kinder Молочный ломтик'), qtyPerDay: 1, unit: 'pcs' as Unit },
-    { ingredientId: ingredientId('Milky Way 26 г'), qtyPerDay: 1, unit: 'pcs' as Unit },
-  ];
   return [
-    { ...base, id: newId(), name: 'Я', order: 1, personalItems: sweets },
-    { ...base, id: newId(), name: 'Кисе', order: 2, personalItems: sweets },
+    { ...base, id: newId(), name: 'Я', order: 1 },
+    { ...base, id: newId(), name: 'Кисе', order: 2 },
   ];
 }
 
@@ -123,11 +122,33 @@ export function ensureSeed(): Promise<void> {
       for (const i of missing) ingredients.set(i.id, i);
       const titles = new Set((await db.recipes.toArray()).map((r) => r.title.toLowerCase()));
       const created: Ingredient[] = [...missing];
-      const recipes = [...OWN_RECIPES, ...webRecipes()]
+      const recipes = [...OWN_RECIPES, ...webRecipes(), ...DESSERT_RECIPES]
         .filter((r) => r.title && !titles.has(r.title.toLowerCase()))
         .map((r) => recipeFromSeed(r, ingredients, created, t));
       await db.ingredients.bulkPut(created);
       await db.recipes.bulkPut(recipes);
+      if ((settings.seedVersion ?? 0) < 5) {
+        // Калории и сладкое: включаем приём «Сладкое», ПП-режим и цель 1900 ккал.
+        // Сладости из «личных продуктов» переезжают в меню, чтобы не считать их дважды.
+        settings = {
+          ...settings,
+          ppMode: true,
+          enabledSlots: { ...settings.enabledSlots, dessert: true },
+          sharedSlots: { ...settings.sharedSlots, dessert: false },
+        };
+        // В хумусе была указана 1 порция на всю миску.
+        const hummus = (await db.recipes.toArray()).find((r) => r.title === 'Хумус' && r.servings === 1);
+        if (hummus) await db.recipes.put({ ...hummus, servings: 8, updatedAt: t });
+        const sweetIds = new Set([ingredientId('Kinder Молочный ломтик'), ingredientId('Milky Way 26 г')]);
+        const users = await db.users.toArray();
+        await db.users.bulkPut(users.map((u) => ({
+          ...u,
+          portions: { ...u.portions, dessert: u.portions.dessert ?? 1 },
+          goals: u.goals === undefined ? defaultGoals() : u.goals,
+          personalItems: u.personalItems.filter((p) => !sweetIds.has(p.ingredientId)),
+          updatedAt: t,
+        })));
+      }
       settings = { ...settings, seedVersion: SEED_VERSION, updatedAt: t };
     }
     await db.settings.put(settings);
@@ -256,12 +277,14 @@ export function emptyRecipe(category: Recipe['category'] = 'lunch'): Recipe {
 // ---------- Меню ----------
 
 async function genContext(days: number, startDate: string): Promise<GenContext> {
-  const [recipes, users, settings, history] = await Promise.all([
-    db.recipes.toArray(), db.users.toArray(), db.settings.get('main'), db.history.toArray(),
+  const [recipes, users, settings, history, ingredients] = await Promise.all([
+    db.recipes.toArray(), db.users.toArray(), db.settings.get('main'), db.history.toArray(), db.ingredients.toArray(),
   ]);
+  const liveRecipes = live(recipes);
   return {
     startDate, days,
-    recipes: live(recipes),
+    recipes: liveRecipes,
+    nutrition: nutritionMap(liveRecipes, new Map(ingredients.map((i) => [i.id, i]))),
     users: live(users).sort((a, b) => a.order - b.order),
     settings: settings ?? defaultSettings(),
     history: live(history),
@@ -271,7 +294,7 @@ async function genContext(days: number, startDate: string): Promise<GenContext> 
 /** Новое меню на период (или пересоставить текущее, сохранив закреплённые блюда). */
 export async function generatePlan(days: number, startDate: string, keepFrom?: Plan | null): Promise<Plan> {
   const ctx = await genContext(days, startDate);
-  const meals = generateMeals(ctx, keepFrom?.meals ?? []);
+  const meals = fitPortions(generateMeals(ctx, keepFrom?.meals ?? []), days, ctx.nutrition!, ctx.users);
   const t = now();
   const plan: Plan = keepFrom
     ? { ...keepFrom, days, startDate, meals, savedAt: null, updatedAt: t }
@@ -290,7 +313,14 @@ export async function replacePlanMeal(plan: Plan, mealId: string) {
   const meal = plan.meals.find((m) => m.id === mealId);
   if (!meal) return;
   const next = replaceMeal(meal, plan.meals, ctx);
-  await savePlan({ ...plan, meals: plan.meals.map((m) => (m.id === mealId ? next : m)) });
+  const meals = plan.meals.map((m) => (m.id === mealId ? next : m));
+  await savePlan({ ...plan, meals: fitPortions(meals, plan.days, ctx.nutrition!, ctx.users) });
+}
+
+/** Подогнать порции текущего меню под дневные цели (закреплённые блюда не трогаются). */
+export async function fitPlanPortions(plan: Plan) {
+  const ctx = await genContext(plan.days, plan.startDate);
+  await savePlan({ ...plan, meals: fitPortions(plan.meals, plan.days, ctx.nutrition!, ctx.users) });
 }
 
 export async function updateMeal(plan: Plan, meal: Meal) {

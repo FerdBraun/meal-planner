@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { computeNeeds } from './core/calc';
 import { buildList } from './core/shopping';
+import { nutritionMap } from './core/nutrition';
 import { ALL, type Plan } from './core/types';
 import {
   useCategories, useCurrentPlan, useIngredients, usePantry, useRecipes, useSettings, useShopping, useUsers,
@@ -15,8 +16,10 @@ export function useAppData() {
   const plan = useCurrentPlan();
   const pantry = usePantry();
   const recipeMap = useMemo(() => new Map((recipes ?? []).map((r) => [r.id, r])), [recipes]);
+  // КБЖУ на порцию для каждого рецепта.
+  const nutrition = useMemo(() => nutritionMap(recipes ?? [], ingredients?.map ?? new Map()), [recipes, ingredients]);
   const ready = !!(settings && users && ingredients && recipes && categories && pantry && plan !== undefined);
-  return { ready, settings, users: users ?? [], ingredients, recipes: recipes ?? [], recipeMap, categories: categories ?? [], plan, pantry: pantry ?? [] };
+  return { ready, settings, users: users ?? [], ingredients, recipes: recipes ?? [], recipeMap, nutrition, categories: categories ?? [], plan, pantry: pantry ?? [] };
 }
 
 /** Потребности по текущему меню + собранные списки для каждого владельца. */

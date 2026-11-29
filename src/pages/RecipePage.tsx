@@ -7,11 +7,12 @@ import { Icon, Stepper, useToast } from '../components/ui';
 import { deleteRecipe, duplicateRecipe, saveRecipe, useRecipe } from '../db/repo';
 import { useAppData } from '../hooks';
 import { plural } from './MenuPage';
+import { formatKcal, isPP } from '../core/nutrition';
 
 export default function RecipePage() {
   const { id } = useParams();
   const recipe = useRecipe(id);
-  const { ingredients, plan, users } = useAppData();
+  const { ingredients, plan, users, nutrition } = useAppData();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -34,6 +35,8 @@ export default function RecipePage() {
   if (!recipe || recipe.deletedAt) return <div className="empty">Рецепт не найден. <Link to="/recipes">К рецептам</Link></div>;
 
   const rows = recipeTable(recipe, effective, ingredients.map);
+  const nut = nutrition.get(recipe.id);
+  const per = nut?.perServing;
   const toggleFav = () => saveRecipe({ ...recipe, favorite: !recipe.favorite });
 
   return (
@@ -52,6 +55,7 @@ export default function RecipePage() {
       <h1 style={{ marginBottom: 6 }}>{recipe.title}</h1>
       <div className="row wrap" style={{ marginBottom: 14 }}>
         <span className="tag">{SLOT_LABEL[recipe.category]}</span>
+        {per && recipe.category !== 'dessert' && isPP(per) && <span className="tag">ПП</span>}
         {recipe.protein && <span className="tag gray">{PROTEIN_LABEL[recipe.protein]}</span>}
         {recipe.timeMin ? <span className="tag gray">{recipe.timeMin} мин</span> : null}
         {recipe.equipment.map((e) => <span key={e} className="tag gray">{e}</span>)}
@@ -68,6 +72,23 @@ export default function RecipePage() {
           </button>
         ))}
       </div>
+
+      {per && per.kcal > 0 && (
+        <div className="card">
+          <div className="row between wrap">
+            <h2 style={{ margin: 0 }}>{formatKcal(per.kcal)} <span className="small muted" style={{ fontWeight: 400 }}>в 1 порции</span></h2>
+            {effective !== 1 && <span className="small muted">на {String(effective).replace('.', ',')}: {formatKcal(per.kcal * effective)}</span>}
+          </div>
+          <div className="macros">
+            <div><b>{Math.round(per.protein)} г</b><span>белки</span></div>
+            <div><b>{Math.round(per.fat)} г</b><span>жиры</span></div>
+            <div><b>{Math.round(per.carbs)} г</b><span>углеводы</span></div>
+          </div>
+          {nut.missing.length > 0 && (
+            <p className="small muted" style={{ margin: '8px 0 0' }}>Без учёта: {nut.missing.join(', ')} — нет данных о калорийности. Их можно добавить в Настройки → Продукты.</p>
+          )}
+        </div>
+      )}
 
       <div className="card">
         <div className="row between wrap" style={{ marginBottom: 8 }}>

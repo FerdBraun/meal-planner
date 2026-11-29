@@ -74,6 +74,18 @@ export const CATALOG: CatalogRow[] = [
   ['Сахар', 'cat-grocery', 'g'],
   ['Kinder Молочный ломтик', 'cat-sweets', 'pcs'],
   ['Milky Way 26 г', 'cat-sweets', 'pcs'],
+  ['Kinder Chocolate', 'cat-sweets', 'pcs'],
+  ['Kinder Bueno', 'cat-sweets', 'pcs'],
+  ['Choco Pie', 'cat-sweets', 'pcs'],
+  ['Snickers Minis', 'cat-sweets', 'pcs'],
+  ['Зефир', 'cat-sweets', 'pcs'],
+  ['Пастила', 'cat-sweets', 'g'],
+  ['Мармелад', 'cat-sweets', 'g'],
+  ['Молочный шоколад', 'cat-sweets', 'g'],
+  ['Горький шоколад', 'cat-sweets', 'g'],
+  ['Халва подсолнечная', 'cat-sweets', 'g'],
+  ['Ванильное мороженое', 'cat-dairy', 'g'],
+  ['Финики', 'cat-grocery', 'g'],
   ['Кофе', 'cat-drinks', 'taste'],
   ['Чай', 'cat-drinks', 'taste'],
   ['Соль', 'cat-spices', 'taste'],
@@ -323,6 +335,35 @@ export const OWN_RECIPES: SeedRecipe[] = [
     tags: ['быстро'],
   },
 ];
+
+/** Сладкое до ~150 ккал на день: готовые продукты, порция = одна штука или навеска. */
+const SWEETS: [title: string, name: string, qty: number, unit: Unit][] = [
+  ['Milky Way, 1 батончик', 'Milky Way 26 г', 1, 'pcs'],
+  ['Kinder Молочный ломтик, 1 шт', 'Kinder Молочный ломтик', 1, 'pcs'],
+  ['Kinder Chocolate, 2 батончика', 'Kinder Chocolate', 2, 'pcs'],
+  ['Kinder Bueno, 1 батончик', 'Kinder Bueno', 1, 'pcs'],
+  ['Choco Pie, 1 шт', 'Choco Pie', 1, 'pcs'],
+  ['Snickers Minis, 1 шт', 'Snickers Minis', 1, 'pcs'],
+  ['Зефир, 1 шт', 'Зефир', 1, 'pcs'],
+  ['Пастила, 30 г', 'Пастила', 30, 'g'],
+  ['Мармелад, 30 г', 'Мармелад', 30, 'g'],
+  ['Молочный шоколад, 20 г', 'Молочный шоколад', 20, 'g'],
+  ['Горький шоколад, 20 г', 'Горький шоколад', 20, 'g'],
+  ['Халва, 25 г', 'Халва подсолнечная', 25, 'g'],
+  ['Ванильное мороженое, 60 г', 'Ванильное мороженое', 60, 'g'],
+  ['Финики, 4 шт', 'Финики', 4, 'pcs'],
+];
+
+export const DESSERT_RECIPES: SeedRecipe[] = SWEETS.map(([title, name, qty, unit]) => ({
+  title,
+  category: 'dessert',
+  servings: 1,
+  items: [{ name, qty, unit }],
+  steps: [],
+  timeMin: 0,
+  equipment: ['Без готовки'],
+  tags: ['сладкое'],
+}));
 
 /** Статусы запасов по умолчанию: то, что обычно есть дома. */
 export const SEED_PANTRY: [string, PantryStatus][] = [

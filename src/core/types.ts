@@ -7,13 +7,14 @@ export interface Syncable {
   deletedAt?: number | null;
 }
 
-export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
-export const SLOTS: Slot[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'dessert';
+export const SLOTS: Slot[] = ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'];
 export const SLOT_LABEL: Record<Slot, string> = {
   breakfast: 'Завтрак',
   lunch: 'Обед',
   dinner: 'Ужин',
   snack: 'Перекус',
+  dessert: 'Сладкое',
 };
 
 /**
@@ -50,6 +51,25 @@ export interface Ingredient extends Syncable {
   edibleNote?: string;
   /** Чем можно заменить: «любая ягода», «яблоко». Покупается что-то одно. */
   alternatives?: string[];
+  /** КБЖУ на 100 г, если продукта нет во встроенной таблице или её значения не подходят. */
+  nutrition?: NutritionInfo;
+}
+
+export interface NutritionInfo {
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+  /** Вес 1 шт в граммах — чтобы считать продукты, которые идут штуками. */
+  pieceG?: number;
+}
+
+/** Дневная цель человека. */
+export interface Goals {
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
 }
 
 export interface RecipeItem {
@@ -103,6 +123,8 @@ export interface User extends Syncable {
   /** Порций на приём пищи в день по умолчанию. 0 — не ест в этот приём. */
   portions: Record<Slot, number>;
   personalItems: PersonalItem[];
+  /** Цель по КБЖУ на день; null — не считать. Генератор подгоняет под неё порции. */
+  goals?: Goals | null;
 }
 
 export interface Meal {
@@ -202,6 +224,8 @@ export interface Settings extends Syncable {
   sharedSlots: Record<Slot, boolean>;
   maxTimeMin: number | null;
   equipment: string[];
+  /** ПП-режим: генератор предпочитает блюда с высоким белком и умеренным жиром. */
+  ppMode?: boolean;
   lastBackupAt: number | null;
   /** Версия стартовых данных — чтобы добавлять новые рецепты, не трогая старые. */
   seedVersion: number;

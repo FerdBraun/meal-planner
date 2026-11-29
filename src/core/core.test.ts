@@ -73,7 +73,7 @@ const recipes = new Map([chiaBreakfast, chickenLunch, salmonDinner, turkeyDinner
 
 const user = (id: string, name: string, order: number, extra: Partial<User> = {}): User => ({
   id, name, order, preferences: '', dislikes: [], excluded: [], allergens: '', favoriteRecipes: [],
-  portions: { breakfast: 1, lunch: 1, dinner: 1, snack: 0 }, personalItems: [], updatedAt: now, ...extra,
+  portions: { breakfast: 1, lunch: 1, dinner: 1, snack: 0, dessert: 0 }, personalItems: [], updatedAt: now, ...extra,
 });
 const me = user('me', 'Я', 1);
 const kise = user('kise', 'Кисе', 2);
@@ -282,8 +282,8 @@ describe('Тест 7: разнообразие и история', () => {
     users,
     settings: {
       batchDays: 1, repeatWindowDays: 14, maxTimeMin: null, equipment: [],
-      enabledSlots: { breakfast: false, lunch: false, dinner: true, snack: false },
-      sharedSlots: { breakfast: true, lunch: true, dinner: true, snack: true },
+      enabledSlots: { breakfast: false, lunch: false, dinner: true, snack: false, dessert: false },
+      sharedSlots: { breakfast: true, lunch: true, dinner: true, snack: true, dessert: false },
     },
     history: [],
   };
@@ -310,6 +310,13 @@ describe('Тест 7: разнообразие и история', () => {
     const second = generateMeals({ ...base, days: 3, rng: seededRng(99) }, first);
     expect(second.find((m) => m.id === first[1].id)?.recipeId).toBe(first[1].recipeId);
     expect(second.filter((m) => m.days.includes(first[1].days[0]))).toHaveLength(1);
+  });
+  it('закреплённое на один день из батча — остальные дни батча всё равно заполняются', () => {
+    const batch = { ...base, days: 3, settings: { ...base.settings, batchDays: 3 } };
+    const pinnedOne: Meal = { id: 'p', slot: 'dinner', recipeId: 'd0', days: [0], portions: { me: 1, kise: 1 }, pinned: true };
+    const meals = generateMeals({ ...batch, rng: seededRng(7) }, [pinnedOne]);
+    expect(meals).toHaveLength(2);
+    expect(meals[1].days).toEqual([1, 2]);
   });
   it('исключённый продукт не попадает', () => {
     const fish = recipe('fish', 'Рыба', 'dinner', [{ ingredientId: 'salmon', qty: 100, unit: 'g' }]);

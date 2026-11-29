@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { addDays, newId } from '../core/generator';
-import { ALL, SLOT_LABEL, SLOTS, type Meal, type Plan, type Recipe, type Slot, type User } from '../core/types';
+import { ALL, SLOT_LABEL, SLOTS, type Ingredient, type Meal, type Plan, type Recipe, type Slot, type User } from '../core/types';
 import { formatDate, Icon, Sheet, Stepper, useToast } from '../components/ui';
 import {
-  addMeal, commitPlanToHistory, generatePlan, removeMeal, replacePlanMeal, savePlan, splitMealDay, today, updateMeal,
+  addMeal, commitPlanToHistory, fitPlanPortions, generatePlan, removeMeal, replacePlanMeal, savePlan, splitMealDay, today, updateMeal,
 } from '../db/repo';
 import { isConnectionLost, reloadOnce } from '../db/recovery';
 import { useAppData, useShoppingLists } from '../hooks';
+import { recipeTable } from '../core/calc';
+import { dayTotals, formatKcal, formatMacros, type Macros, type RecipeNutrition } from '../core/nutrition';
+import { formatQty } from '../core/units';
 
 const DAY_OPTIONS = [1, 3, 5, 7];
 
 export default function MenuPage() {
-  const { ready, settings, users, recipes, recipeMap, plan } = useAppData();
+  const { ready, settings, users, recipes, recipeMap, nutrition, ingredients, plan } = useAppData();
   const lists = useShoppingLists(plan);
   const toast = useToast();
   const [editing, setEditing] = useState<{ mealId: string; day: number } | null>(null);
@@ -49,6 +52,8 @@ export default function MenuPage() {
   };
 
   const all = lists?.lists[ALL];
+  const totals = plan ? dayTotals(plan, nutrition, users) : [];
+  const hasGoals = users.some((u) => u.goals?.kcal);
   const editMeal = editing && plan ? plan.meals.find((m) => m.id === editing.mealId) : undefined;
 
   return (
@@ -118,6 +123,11 @@ export default function MenuPage() {
             <button className="btn-ghost btn-small" onClick={newPlan} disabled={busy}>Следующий период →</button>
           </div>
         )}
+        {plan && hasGoals && (
+          <button className="btn-small" disabled={busy} onClick={() => run(() => fitPlanPortions(plan), 'Порции подогнаны под цель')}>
+            Подогнать порции под калории
+          </button>
+        )}
       </div>
 
       {plan && all && (
@@ -142,6 +152,7 @@ export default function MenuPage() {
 
       {plan && Array.from({ length: plan.days }, (_, d) => (
         <DayBlock key={d} plan={plan} day={d} users={users} recipeMap={recipeMap} enabled={settings.enabledSlots}
+          nutrition={nutrition} totals={totals[d] ?? {}}
           onEdit={(mealId) => setEditing({ mealId, day: d })}
           onAdd={async (slot) => {
             const portions: Record<string, number> = {};
@@ -156,6 +167,7 @@ export default function MenuPage() {
 
       {plan && editMeal && editing && (
         <MealSheet plan={plan} meal={editMeal} day={editing.day} users={users} recipes={recipes}
+          nutrition={nutrition} ingredients={ingredients?.map ?? new Map()}
           onClose={() => setEditing(null)}
           onSplit={async () => {
             const id = await splitMealDay(plan, editMeal.id, editing.day);
@@ -167,8 +179,9 @@ export default function MenuPage() {
   );
 }
 
-function DayBlock({ plan, day, users, recipeMap, enabled, onEdit, onAdd }: {
+function DayBlock({ plan, day, users, recipeMap, enabled, nutrition, totals, onEdit, onAdd }: {
   plan: Plan; day: number; users: User[]; recipeMap: Map<string, Recipe>; enabled: Record<Slot, boolean>;
+  nutrition: Map<string, RecipeNutrition>; totals: Record<string, Macros>;
   onEdit: (mealId: string) => void; onAdd: (slot: Slot) => void;
 }) {
   const date = addDays(plan.startDate, day);
@@ -187,13 +200,17 @@ function DayBlock({ plan, day, users, recipeMap, enabled, onEdit, onAdd }: {
               {meals.map((m) => {
                 const r = m.recipeId ? recipeMap.get(m.recipeId) : undefined;
                 const eaters = users.filter((u) => (m.portions[u.id] ?? 0) > 0);
+                const kcal = m.recipeId ? nutrition.get(m.recipeId)?.perServing.kcal ?? 0 : 0;
                 return (
                   <div key={m.id} className={`meal ${r ? '' : 'empty'}`} onClick={() => onEdit(m.id)} role="button">
                     <div className="slot">{SLOT_LABEL[slot]}</div>
                     <div className="grow">
                       <div className="name">{r?.title ?? 'Блюдо не выбрано'}</div>
                       <div className="small muted">
-                        {eaters.map((u) => `${u.name}${m.portions[u.id] !== 1 ? ` ×${String(m.portions[u.id]).replace('.', ',')}` : ''}`).join(' · ') || 'никто не ест'}
+                        {eaters.map((u) => {
+                          const p = m.portions[u.id];
+                          return `${u.name}${p !== 1 ? ` ×${String(p).replace('.', ',')}` : ''}${kcal > 0 ? ` ${Math.round(kcal * p)} ккал` : ''}`;
+                        }).join(' · ') || 'никто не ест'}
                         {m.days.length > 1 && ` · на ${m.days.length} ${plural(m.days.length, ['день', 'дня', 'дней'])}`}
                       </div>
                     </div>
@@ -210,18 +227,41 @@ function DayBlock({ plan, day, users, recipeMap, enabled, onEdit, onAdd }: {
             </div>
           );
         })}
+        {users.filter((u) => totals[u.id]).map((u) => <DayGoal key={u.id} user={u} total={totals[u.id]} />)}
       </div>
     </section>
   );
 }
 
-function MealSheet({ plan, meal, day, users, recipes, onClose, onSplit }: {
-  plan: Plan; meal: Meal; day: number; users: User[]; recipes: Recipe[]; onClose: () => void; onSplit: () => void;
+function DayGoal({ user, total }: { user: User; total: Macros }) {
+  const goal = user.goals?.kcal;
+  const pct = goal ? total.kcal / goal : 0;
+  return (
+    <div className="day-goal">
+      <div className="row between">
+        <b>{user.name}</b>
+        <span>{Math.round(total.kcal).toLocaleString('ru-RU')}{goal ? ` / ${goal.toLocaleString('ru-RU')}` : ''} ккал</span>
+      </div>
+      {goal ? <div className={`goal-bar ${pct > 1.07 ? 'over' : ''}`}><i style={{ width: `${Math.min(100, pct * 100)}%` }} /></div> : null}
+      <div className="muted small" style={{ marginTop: 3 }}>
+        {formatMacros(total)}
+        {user.goals ? ` (цель ${user.goals.protein} · ${user.goals.fat} · ${user.goals.carbs})` : ''}
+      </div>
+    </div>
+  );
+}
+
+function MealSheet({ plan, meal, day, users, recipes, nutrition, ingredients, onClose, onSplit }: {
+  plan: Plan; meal: Meal; day: number; users: User[]; recipes: Recipe[];
+  nutrition: Map<string, RecipeNutrition>; ingredients: Map<string, Ingredient>;
+  onClose: () => void; onSplit: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [allCats, setAllCats] = useState(false);
   const save = (patch: Partial<Meal>) => updateMeal(plan, { ...meal, ...patch });
   const current = recipes.find((r) => r.id === meal.recipeId);
+  const per = current ? nutrition.get(current.id)?.perServing : undefined;
+  const eaters = users.filter((u) => (meal.portions[u.id] ?? 0) > 0);
   const q = query.trim().toLowerCase();
   const options = recipes
     .filter((r) => (allCats || r.category === meal.slot) && (!q || r.title.toLowerCase().includes(q)))
@@ -260,7 +300,7 @@ function MealSheet({ plan, meal, day, users, recipes, onClose, onSplit }: {
           {users.map((u) => (
             <div key={u.id} className="row between">
               <span>{u.name}</span>
-              <Stepper value={meal.portions[u.id] ?? 0} step={0.5} label={`Порции: ${u.name}`}
+              <Stepper value={meal.portions[u.id] ?? 0} step={0.25} label={`Порции: ${u.name}`}
                 onChange={(v) => {
                   const portions = { ...meal.portions };
                   if (v > 0) portions[u.id] = v;
@@ -285,6 +325,32 @@ function MealSheet({ plan, meal, day, users, recipes, onClose, onSplit }: {
           </div>
         </div>
 
+        {current && eaters.length > 0 && (
+          <div className="card stack">
+            <h3>Сколько кому положить</h3>
+            {eaters.map((u) => {
+              const p = meal.portions[u.id];
+              return (
+                <div key={u.id}>
+                  <div className="row between">
+                    <b>{u.name}{p !== 1 ? ` · ${String(p).replace('.', ',')} порции` : ''}</b>
+                    {per && per.kcal > 0 && <span className="small">{formatKcal(per.kcal * p)}</span>}
+                  </div>
+                  {per && per.kcal > 0 && (
+                    <div className="small muted">{formatMacros({ ...per, protein: per.protein * p, fat: per.fat * p, carbs: per.carbs * p })}</div>
+                  )}
+                  <ul className="grams">
+                    {recipeTable(current, p, ingredients).filter((r) => r.total != null).map((r, i) => (
+                      <li key={i}><span>{r.name}</span><span className="muted">{formatQty(roundGrams(r.total!, r.item.unit), r.item.unit)}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+            <p className="small muted" style={{ margin: 0 }}>Граммовки продуктов на один день, до готовки.</p>
+          </div>
+        )}
+
         <div className="card stack">
           <h3>Выбрать рецепт</h3>
           <input placeholder="Поиск" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -298,7 +364,7 @@ function MealSheet({ plan, meal, day, users, recipes, onClose, onSplit }: {
                 <div className="grow">
                   <div className="title">{r.title}</div>
                   <div className="small muted">
-                    {[r.timeMin ? `${r.timeMin} мин` : '', r.equipment.join(', '), r.favorite ? '♥' : ''].filter(Boolean).join(' · ')}
+                    {[nutrition.get(r.id)?.perServing.kcal ? `${Math.round(nutrition.get(r.id)!.perServing.kcal)} ккал` : '', r.timeMin ? `${r.timeMin} мин` : '', r.equipment.join(', '), r.favorite ? '♥' : ''].filter(Boolean).join(' · ')}
                   </div>
                 </div>
                 {r.id === meal.recipeId && <span className="tag">выбрано</span>}
@@ -314,6 +380,11 @@ function MealSheet({ plan, meal, day, users, recipes, onClose, onSplit }: {
       </div>
     </Sheet>
   );
+}
+
+/** В подсказке «сколько положить» граммы от 10 и больше — целыми. */
+function roundGrams(q: number, unit: string): number {
+  return (unit === 'g' || unit === 'ml') && q >= 10 ? Math.round(q) : q;
 }
 
 export function plural(n: number, forms: [string, string, string]) {
